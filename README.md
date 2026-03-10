@@ -70,66 +70,65 @@ Includes: Causal Chain, Severity, Confidence, Recommended Action
 
 ## Sample Output
 
-The live terminal dashboard displays real-time metrics, ASCII monitoring charts, and AI-driven diagnosis summaries when anomalies are detected.
+The system provides a live, high-fidelity terminal dashboard. The example below shows a high-severity incident under multi-resource stress.
 
 ```text
-╭──────────────────────────────────────────────────────────── Live Status ────────────────────────────────────────────────────────────╮
-│ AI System Diagnosis Platform                                                                                                        │
-│ 2026-03-10 17:00:00                                                                                                                 │
-│ API: http://127.0.0.1:8000                                                                                                          │
-╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─────────────────────────────────────────────────────────── System Metrics ──────────────────────────────────────────────────────────╮
-│ System Status:                                                                                                                      │
-│ • Recent Events: 12                                                                                                                 │
-│ • Metric Readings: 15                                                                                                               │
-│                                                                                                                                     │
-│ Health Score: 78 / 100                                                                                                              │
-│                                                                                                                                     │
-│ Breakdown                                                                                                                           │
-│ • CPU Health: 75                                                                                                                    │
-│ • Memory Health: 60                                                                                                                 │
-│ • Disk Health: 100                                                                                                                  │
-│                                                                                                                                     │
-│ CPU Usage (Last 60s):                                                                                                               │
-│ 100% ┼                                                                                                                              │
-│  80% ┼           ╭─╮                                                                                                                │
-│  60% ┼        ╭──╯ ╰──╮                                                                                                             │
-│  40% ┼─────╭──╯       ╰───                                                                                                          │
-│  20% ┼  ╭──╯                                                                                                                        │
-│   0% ┼──╯                                                                                                                           │
-│                                                                                                                                     │
-│ Memory Usage (Last 60s):                                                                                                            │
-│ 100% ┼                                                                                                                              │
-│  80% ┼                 ╭──────                                                                                                      │
-│  60% ┼         ╭───────╯                                                                                                            │
-│  40% ┼─────────╯                                                                                                                    │
-│  20% ┼                                                                                                                              │
-│   0% ┼                                                                                                                              │
-╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭──────────────────────────────────────────────────────────── AI Diagnosis ───────────────────────────────────────────────────────────╮
-│ [ACTIVE] Incident Detected                                                                                                          │
-│ Severity: HIGH | Confidence: 89%                                                                                                    │
-│                                                                                                                                     │
-│ Incident Summary:                                                                                                                   │
-│ System resource exhaustion detected due to high memory pressure and CPU spiking.                                                    │
-│                                                                                                                                     │
-│ Root Cause:                                                                                                                         │
-│ chrome.exe and background processes are consuming excessive memory (~8.5GB RAM) and driving up CPU utilization.                     │
-│                                                                                                                                     │
-│ Evidence:                                                                                                                           │
-│ • Memory exceeded 92% threshold                                                                                                     │
-│ • CPU exceeded 80% threshold                                                                                                        │
-│ • chrome.exe process using 8500MB RAM                                                                                               │
-│ • Code.exe process using 1200MB RAM                                                                                                 │
-│                                                                                                                                     │
-│ Causal Chain:                                                                                                                       │
-│ 1. chrome.exe opened multiple memory-intensive tabs                                                                                 │
-│ 2. Available physical memory dropped below 8%                                                                                       │
-│ 3. System began paging memory to disk, increasing CPU overhead                                                                      │
-│                                                                                                                                     │
-│ Recommended Action:                                                                                                                 │
-│ Close unused browser tabs or restart chrome.exe to free up memory resources.                                                        │
-╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+================================================================================
+  SYSTEM DIAGNOSIS PLATFORM | LIVE MONITORING
+================================================================================
+  Status: ACTIVE | API: http://127.0.0.1:8000 | 2026-03-10 17:00:00
+--------------------------------------------------------------------------------
+
+[ SYSTEM METRICS ]
+  Health Score: 78 / 100
+  
+  Breakdown:
+  - CPU Health:    75% [WARNING]
+  - Memory Health: 60% [CRITICAL]
+  - Disk Health:  100% [OPTIMAL]
+
+  CPU Usage (60s trend):
+  100% |          _
+   80% |        _/ \_
+   60% |      _/     \_
+   40% | ____/         \___
+   20% |/
+    0% +------------------------------------------------------------
+
+  Memory Usage (60s trend):
+  100% |
+   80% |            /-------
+   60% |         __/
+   40% | -------/
+   20% |
+    0% +------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+[ AI DIAGNOSIS: ACTIVE INCIDENT ]
+--------------------------------------------------------------------------------
+  Severity: HIGH | Confidence: 89%
+  
+  Summary: 
+  System resource exhaustion detected. High memory pressure combined with 
+  CPU spikes indicating secondary paging stress.
+  
+  Root Cause: 
+  chrome.exe consuming ~8.5GB RAM; system-wide memory > 92%.
+  
+  Evidence:
+  - Memory usage: 92.4% (Threshold: 85%)
+  - CPU Spikes: 82%
+  - chrome.exe RSS: 8,500 MB
+  - VS Code RSS: 1,200 MB
+  
+  Causal Chain:
+  [1] Multiple high-resource browser tabs opened.
+  [2] Physical RAM exhausted (> 90%).
+  [3] Significant disk SWAP activity initiated (CPU overhead).
+  
+  Recommended Action:
+  Restart chrome.exe or close high-resource tabs.
+--------------------------------------------------------------------------------
 ```
 
 ---
@@ -158,18 +157,20 @@ graph TB
     subgraph ADAPTIVE["Window Analysis Engine & AI Agent (Agent.py)"]
         POLL["10s Diagnosis Loop"] --> DB
         DB --> CONTEXT["Temporal Context Window (60s)"]
-        CONTEXT -->|Evaluate Trend & Severity| EVAL{"Incident Detected?"}
+        CONTEXT --> CORR["Multi-Signal Correlation Engine"]
+        CORR --> EVAL{"Condition Met?"}
         
-        EVAL -->|"Yes (Severity >= MEDIUM)"| LLM["OpenRouter LLM Request\n(Structured JSON)"]
-        EVAL -->|"No"| NO_ACTION["Log RESOLVED Status"]
+        EVAL -->|"Yes"| SM["Incident State Machine\n(DETECTED -> ACTIVE -> MITIGATED)"]
+        EVAL -->|"No"| NO_ACTION["Transition to RESOLVED"]
         
+        SM --> LLM["OpenRouter LLM Request\n(Structured JSON)"]
         LLM -->|"Insert Diagnosis + Evidence"| DB
         NO_ACTION --> DB
     end
 
     subgraph OUTPUT["Terminal Dashboard + REST API (Api.py & main.py)"]
         DB --> API["FastAPI Server\n(http://127.0.0.1:8000)"]
-        DB --> CLI["Live Rich CLI Dashboard\n(Updates every 5s)"]
+        DB --> CLI["Live Dashboard Engine\n(Health & State Visualization)"]
     end
 ```
 
@@ -187,14 +188,17 @@ flowchart TD
     WRITE -->|"Insert"| DB[(logs.db)]
 
     AGENT -->|"Fetch last 60s"| DB
-    AGENT --> LOGIC{"Is incident active?"}
+    AGENT --> LOGIC{"Resource Stress?"}
     
-    LOGIC -->|"Yes"| LLM["Query LLM API"]
-    LOGIC -->|"No"| SLEEP["Sleep 10s"]
+    LOGIC -->|"Yes"| STATE["State Lifecycle (ACTIVE)"]
+    LOGIC -->|"No"| SLEEP["State Lifecycle (RESOLVED)"]
     
+    STATE --> LLM["Query LLM API"]
     LLM -->|"Extract Context"| DB_INSERT["Save Diagnosis to DB"]
+    
     DB_INSERT --> DB
-    SLEEP --> AGENT
+    SLEEP --> SLEEP1["Sleep 10s"]
+    SLEEP1 --> AGENT
 
     SERVER -->|"GET /api/diagnosis/latest"| DB
     SERVER --> CLI(["Console Dashboard Output"])
