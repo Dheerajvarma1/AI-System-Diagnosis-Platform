@@ -4,6 +4,7 @@ import signal
 import sys
 from rich.console import Console
 from rich.panel import Panel
+from rich.text import Text
 import os
 from dotenv import load_dotenv
 
@@ -121,14 +122,36 @@ class SystemDiagnosisApp:
 """
                         if metrics:
                             latest = metrics[-1]
+                            
+                            # Calculate simple health score for the left panel fallback, 
+                            # though we will use the agent's diagnosis health if available.
+                            mem = latest.get('memory_percent', 0)
+                            cpu = latest.get('cpu_percent', 0)
+                            disk = latest.get('disk_usage_percent', 0)
+                            health = 100
+                            if mem > 85: health -= 10
+                            if cpu > 70: health -= 10
+                            if disk > 80: health -= 10
+                            
                             status_text += f"""
-• CPU: {latest.get('cpu_percent', 0):.1f}%
-• Memory: {latest.get('memory_percent', 0):.1f}%
-• Disk: {latest.get('disk_usage_percent', 0):.1f}%
+• Health Score: {health} / 100
+• CPU: {cpu:.1f}%
+• Memory: {mem:.1f}%
+• Disk: {disk:.1f}%
 • Active Processes: {latest.get('active_processes', 0)}
 """
-                        
-                        console.print(Panel(status_text.strip(), title="�️ System Metrics"))
+                            # ASCII Graph for memory trend
+                            # last 10 readings spaced out
+                            if len(metrics) > 0:
+                                status_text += "\n[bold cyan]Memory (last 60s)[/bold cyan]\n"
+                                # get up to last 12 readings (60 seconds)
+                                pts = metrics[-12:]
+                                for m in pts:
+                                    val = m.get('memory_percent', 0)
+                                    bar = "█" * int(val / 5) # 1 block per 5%
+                                    status_text += f"{val:4.0f}% ┤ {bar}\n"
+                                    
+                        console.print(Panel(status_text.strip(), title="⚙️ System Metrics"))
                     
                     # Latest Diagnosis
                     diagnosis = None
@@ -142,21 +165,44 @@ class SystemDiagnosisApp:
                         severity_colors = {
                             "LOW": "green",
                             "MEDIUM": "yellow",
-                            "HIGH": "orange3", 
-                            "CRITICAL": "red"
+                            "HIGH": "red", 
+                            "CRITICAL": "bold red"
                         }
-                        severity_color = severity_colors.get(diagnosis.get("severity", "LOW"), "white")
+                        sev = diagnosis.get("severity", "LOW")
+                        severity_color = severity_colors.get(sev, "white")
                         
-                        diagnosis_text = f"""
-🧠 AI Diagnosis:
-Severity: [{severity_color}]{diagnosis.get('severity', 'UNKNOWN')}[/{severity_color}]
-Summary: {diagnosis.get('incident_summary', 'N/A')}
-Root Cause: {diagnosis.get('root_cause', 'N/A')}
-Confidence: {diagnosis.get('confidence', 0):.2f}
-Action: {diagnosis.get('recommended_action', 'N/A')}
-"""
+                        inc_status = diagnosis.get("incident_status", "RESOLVED")
+                        inc_color = "green" if inc_status == "RESOLVED" else "red"
                         
-                        console.print(Panel(diagnosis_text.strip(), title="� AI Analysis"))
+                        t = Text()
+                        t.append("Incident Status: ", style="bold")
+                        t.append(f"{inc_status}\n", style=f"bold {inc_color}")
+                        
+                        severity_icon = "🔴" if sev in ("HIGH", "CRITICAL") else ("🟡" if sev == "MEDIUM" else "🟢")
+                        t.append("Severity: ", style="bold")
+                        t.append(f"{severity_icon} {sev}\n", style=f"bold {severity_color}")
+                        
+                        t.append("Root Cause: ", style="bold")
+                        t.append(f"{diagnosis.get('root_cause', 'N/A')}\n\n")
+                        
+                        t.append("Evidence:\n", style="bold")
+                        for ev in diagnosis.get('evidence', []):
+                            if ev.startswith("Top Memory Processes:") or ev.startswith("Recent Event Logs:"):
+                                t.append(f"{ev}\n", style="bold cyan")
+                            elif " — " in ev or (len(ev) > 0 and ev[0].isdigit() and ". " in ev[:4]):
+                                t.append(f"  {ev}\n", style="dim")
+                            elif ev:
+                                t.append(f"• {ev}\n")
+                            else:
+                                 t.append("\n")
+                                 
+                        triggers = diagnosis.get('detection_trigger', [])
+                        if triggers:
+                            t.append("\nDetection Trigger:\n", style="bold")
+                            for trig in triggers:
+                                t.append(f"• {trig}\n", style="yellow")
+                                
+                        console.print(Panel(t, title="🧠 AI Analysis", border_style=severity_color))
                     
                     console.print("\n[dim]Press Ctrl+C to stop | Analysis every 10 seconds[/dim]")
                     

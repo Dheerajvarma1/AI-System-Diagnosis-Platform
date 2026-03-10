@@ -74,14 +74,14 @@ Includes: Causal Chain, Severity, Confidence, Recommended Action
 
 ```mermaid
 graph TB
-    subgraph INPUT["Input Layer (Observer.py)"]
-        METRICS["psutil — CPU/Mem/Disk"]
+    subgraph INPUT["Metric Collector (Observer.py)"]
+        METRICS["psutil — CPU/Mem/Disk + Top 5 Procs"]
         WINLOGS["win32evtlog — System/App Events"]
         METRICS -->|5s Interval| DB
         WINLOGS -->|2s Interval| DB
     end
 
-    subgraph STORAGE["State Manager (db.py)"]
+    subgraph STORAGE["SQLite Storage (db.py)"]
         DB["SQLite Storage\n(WAL Enabled)"]
         DB --> TABLE1["system_metrics"]
         DB --> TABLE2["events"]
@@ -89,19 +89,19 @@ graph TB
         DB --> TABLE4["kv_state"]
     end
 
-    subgraph ADAPTIVE["Agentic Diagnosis (Agent.py)"]
+    subgraph ADAPTIVE["Window Analysis Engine & AI Agent (Agent.py)"]
         POLL["10s Diagnosis Loop"] --> DB
         DB --> CONTEXT["Temporal Context Window (60s)"]
-        CONTEXT -->|Evaluate Severity Floor| EVAL{"Incident Detected?"}
+        CONTEXT -->|Evaluate Trend & Severity| EVAL{"Incident Detected?"}
         
         EVAL -->|"Yes (Severity >= MEDIUM)"| LLM["OpenRouter LLM Request\n(Structured JSON)"]
-        EVAL -->|"No"| NO_ACTION["Log LOW Severity\n(No API Call)"]
+        EVAL -->|"No"| NO_ACTION["Log RESOLVED Status"]
         
-        LLM -->|"Insert Diagnosis"| DB
+        LLM -->|"Insert Diagnosis + Evidence"| DB
         NO_ACTION --> DB
     end
 
-    subgraph OUTPUT["Output Layer (Api.py & main.py)"]
+    subgraph OUTPUT["Terminal Dashboard + REST API (Api.py & main.py)"]
         DB --> API["FastAPI Server\n(http://127.0.0.1:8000)"]
         DB --> CLI["Live Rich CLI Dashboard\n(Updates every 5s)"]
     end
@@ -188,14 +188,16 @@ python main.py
 
 ## Features
 
-### Core
-- **Native Event Integration**: Directly ingests raw Windows System & Application event logs forward sequentially.
-- **Continuous Metrics**: Real time sampling of active process counts, top memory/cpu culprits, and system totals.
-- **REST JSON API**: Out-of-the-box endpoints for downstream monitoring visualization (`http://127.0.0.1:8000/api/metrics/latest`).
+### Core AIOps Capabilities
+- **Real-time system monitoring**: Continuous sampling of active processes, top 5 memory/cpu culprits, and system totals.
+- **AI-driven anomaly diagnosis**: LLM-based reasoning correlates system stress (e.g., Memory > 90%) with Event Logs to hypothesize a root cause.
+- **Incident lifecycle tracking**: Automatically toggles between ACTIVE and RESOLVED states based on active system stress.
+- **Root cause inference & Evidence**: Diagnoses are transparent, explicitly citing the top 5 memory processes, running trends, and triggering events.
+- **REST API integration**: Out-of-the-box endpoints for downstream monitoring visualization, including an `/incidents` endpoint for external dashboard ingestion.
 
 ### Bonus Features
 - **Reflection-Based Agent**: The LLM output forces JSON tracing parameters (`causal_chain`, `confidence`, `needs_more_data`) to prevent AI hallucinations.
-- **Rich Dashboard UI**: A terminal-based dynamic UI using the Python `rich` library to prevent repetitive console spam.
+- **Rich Dashboard UI**: A terminal-based dynamic UI displaying real-time Health Scores, ASCII memory trend graphs, and color-coded severity indicators.
 - **Pre-configured Stress Testing**: Built-in script simulating a severe CPU and memory anomaly to showcase the AI diagnosis capability.
 
 ---

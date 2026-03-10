@@ -70,6 +70,12 @@ class HealthResponse(BaseModel):
     ts_utc: str
 
 
+class IncidentResponse(BaseModel):
+    time: str
+    severity: str
+    summary: str
+
+
 @app.get("/", response_model=Dict[str, Any])
 async def root() -> Dict[str, Any]:
     return {
@@ -79,6 +85,7 @@ async def root() -> Dict[str, Any]:
         "endpoints": {
             "health": "/health",
             "latest_diagnosis": "/diagnosis/latest",
+            "incidents": "/incidents",
             "diagnoses": "/diagnoses",
             "events": "/events",
             "metrics": "/metrics",
@@ -130,6 +137,24 @@ async def get_latest_diagnosis() -> DiagnosisResponse:
     if not d:
         raise HTTPException(status_code=404, detail="No diagnosis found yet")
     return DiagnosisResponse(**d)
+
+
+@app.get("/incidents", response_model=List[IncidentResponse])
+async def get_incidents_api(limit: int = 10) -> List[IncidentResponse]:
+    try:
+        with db.connect() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT ts_utc, severity, incident_summary FROM diagnoses ORDER BY ts_utc DESC LIMIT ?", (int(limit),))
+            rows = cur.fetchall()
+        return [
+            IncidentResponse(
+                time=r[0].split("T")[1][:8] if "T" in r[0] else r[0][-8:],
+                severity=r[1],
+                summary=r[2]
+            ) for r in rows
+        ]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to get incidents: {e}")
 
 
 @app.get("/diagnoses", response_model=List[DiagnosisResponse])

@@ -88,6 +88,7 @@ class DiagnosisAgent:
         self.running = False
         self.latest_diagnosis: Optional[Dict[str, Any]] = None
         self._thread: Optional[threading.Thread] = None
+        self.incident_status = "RESOLVED"
 
         if not self.cfg.openrouter_api_key:
             console.print("[yellow]OPENROUTER_API_KEY not set. Agent will run in heuristic-only mode.[/yellow]")
@@ -128,10 +129,14 @@ class DiagnosisAgent:
     def _base_diagnosis(self) -> Dict[str, Any]:
         return {
             "ts_utc": utc_now_iso(),
+            "incident_status": self.incident_status,
+            "health_score": 100,
+            "health_status": "Stable",
             "incident_summary": "Monitoring active — no incident detected",
             "root_cause": "No abnormal signals in the current window",
             "causal_chain": ["No correlated error/warning burst detected in recent data"],
             "evidence": [],
+            "detection_trigger": [],
             "data_source": self.cfg.data_source,
             "severity": "LOW",
             "recommended_action": "Continue monitoring",
@@ -145,22 +150,51 @@ class DiagnosisAgent:
             "severity_floor": "LOW",
             "notes": [],
             "evidence": [],
+            "detection_trigger": [],
+            "health_score": 100,
+            "health_status": "Stable"
         }
         if not metrics:
             return out
+            
         latest = metrics[-1]  # ASC order
 
         cpu = float(latest.get("cpu_percent") or 0.0)
         mem = float(latest.get("memory_percent") or 0.0)
         disk = float(latest.get("disk_usage_percent") or 0.0)
         top = latest.get("top_processes") or []
+        active = latest.get("active_processes", 0)
 
-        out["evidence"].append(f"Latest metrics @ {latest.get('ts_utc')}: CPU={cpu:.1f}%, MEM={mem:.1f}%, DISK={disk:.1f}%")
+        # Health Score Calculation
+        score = 100
+        if mem > 85: score -= 10
+        if cpu > 70: score -= 10
+        if disk > 80: score -= 10
+        out["health_score"] = score
+        out["health_status"] = "Stable" if score >= 90 else "Warning" if score >= 80 else "Critical"
+
+        # Detailed Evidence Section
+        out["evidence"].append(f"Memory Usage: {mem:.1f}%")
+        out["evidence"].append(f"CPU Spike: {cpu:.1f}%")
+        out["evidence"].append(f"Active Processes: {active}")
+        out["evidence"].append(f"Time Window: 60s")
+
         if top:
-            p0 = top[0]
-            out["evidence"].append(
-                f"Top process by RSS: {p0.get('name','?')} (pid {p0.get('pid','?')}), rss≈{float(p0.get('rss_mb') or 0.0):.0f}MB, cpu≈{float(p0.get('cpu_percent') or 0.0):.1f}%"
-            )
+            out["evidence"].append("")
+            out["evidence"].append("Top Memory Processes:")
+            for i, p in enumerate(top[:5], 1):
+                out["evidence"].append(f"{i}. {p.get('name','?')} — {float(p.get('rss_mb') or 0.0):.0f}MB")
+
+        # Trend Detection
+        if len(metrics) >= 4:
+            pts = metrics[-4:]
+            trend_str = " → ".join(f"{m.get('memory_percent', 0):.0f}%" for m in pts)
+            out["detection_trigger"].append(f"Memory Trend (last {len(pts)*5}s): {trend_str}")
+            
+            # Check for steady increase
+            if all(float(pts[i].get('memory_percent') or 0) < float(pts[i+1].get('memory_percent') or 0) for i in range(len(pts)-1)):
+                if float(pts[-1].get('memory_percent') or 0) - float(pts[0].get('memory_percent') or 0) > 2.0:
+                    out["detection_trigger"].append("Memory steadily increasing over last 20s → possible memory leak.")
 
         # Severity floors from metrics
         if mem >= 95 or disk >= 97:
@@ -171,11 +205,14 @@ class DiagnosisAgent:
             out["severity_floor"] = "MEDIUM"
 
         if mem >= 85:
-            out["notes"].append("Memory pressure signal present (memory_percent >= 85).")
+            out["detection_trigger"].append(f"Memory exceeded {mem:.0f}% threshold")
         if cpu >= 85:
-            out["notes"].append("CPU saturation signal present (cpu_percent >= 85).")
+            out["detection_trigger"].append(f"CPU exceeded {cpu:.0f}% threshold")
         if disk >= 90:
-            out["notes"].append("Disk pressure signal present (disk_usage_percent >= 90).")
+            out["detection_trigger"].append(f"Disk exceeded {disk:.0f}% threshold")
+            
+        if top and mem >= 80:
+             out["detection_trigger"].append(f"{top[0].get('name','?')} process using {float(top[0].get('rss_mb') or 0.0):.0f}MB RAM")
 
         return out
 
@@ -262,7 +299,7 @@ class DiagnosisAgent:
             "incident_summary": str(d.get("incident_summary", "")).strip()[:200] or "Incident detected",
             "root_cause": str(d.get("root_cause", "")).strip()[:400] or "Unknown",
             "causal_chain": [str(x)[:220] for x in (d.get("causal_chain") or [])][:8],
-            "evidence": [str(x)[:260] for x in (d.get("evidence") or [])][:12],
+            "evidence": [str(x)[:260] for x in (d.get("evidence") or [])][:20], # allowed more evidence items
             "data_source": str(d.get("data_source", self.cfg.data_source)),
             "severity": str(d.get("severity", "LOW")).upper(),
             "recommended_action": str(d.get("recommended_action", "")).strip()[:400] or "Continue monitoring",
@@ -297,12 +334,23 @@ class DiagnosisAgent:
                 "incident_events": len(incident),
                 "metrics": len(metrics),
                 "severity_floor": heur.get("severity_floor"),
-                "notes": heur.get("notes"),
+                "detection_trigger": heur.get("detection_trigger"),
             }
         )
 
         diagnosis = self._base_diagnosis()
-        diagnosis["evidence"].extend(heur.get("evidence", []))
+        
+        # Determine incident lifecycle
+        is_active = bool(incident) or heur.get("severity_floor", "LOW") != "LOW"
+        self.incident_status = "ACTIVE" if is_active else "RESOLVED"
+        
+        diagnosis["incident_status"] = self.incident_status
+        diagnosis["health_score"] = heur.get("health_score", 100)
+        diagnosis["health_status"] = heur.get("health_status", "Stable")
+        diagnosis["detection_trigger"] = heur.get("detection_trigger", [])
+        
+        # Override evidence entirely with our detailed metrics + top 5
+        diagnosis["evidence"] = heur.get("evidence", [])
 
         # If nothing interesting, keep low-noise output
         if not incident and not events and not metrics:
@@ -323,7 +371,10 @@ class DiagnosisAgent:
 
         if llm_out:
             norm = self._normalize_llm(llm_out)
+            # update non-evidence fields to preserve our detailed heuristic evidence
+            evidence_preserve = diagnosis["evidence"]
             diagnosis.update(norm)
+            diagnosis["evidence"] = evidence_preserve
         else:
             # Fallback: derive a basic diagnosis from heuristics + incident content
             sev = str(heur.get("severity_floor", "LOW"))
@@ -375,10 +426,17 @@ class DiagnosisAgent:
         # Merge severity floors from heuristics (never understate severe metrics)
         diagnosis["severity"] = self._max_severity(str(diagnosis.get("severity", "LOW")), str(heur.get("severity_floor", "LOW")))
 
+        # If resolved, enforce severity consistency
+        if diagnosis["incident_status"] == "RESOLVED":
+            diagnosis["severity"] = "LOW"
+            diagnosis["root_cause"] = "System operating normally. No active pressure."
+
         # Attach evidence from incident events (exact lines)
-        for e in incident[-5:]:
-            diagnosis["evidence"].append(f"[{e['ts_utc']}] {e['severity']} {e['event_type']} {e['source']}: {e['raw_text']}")
-        diagnosis["evidence"] = diagnosis["evidence"][:12]
+        if incident:
+            diagnosis["evidence"].append("")
+            diagnosis["evidence"].append("Recent Event Logs:")
+            for e in incident[-5:]:
+                diagnosis["evidence"].append(f"[{e['ts_utc']}] {e['severity']} {e['event_type']} {e['source']}")
 
         diagnosis["ts_utc"] = utc_now_iso()
         diagnosis["data_source"] = self.cfg.data_source
@@ -414,23 +472,36 @@ class DiagnosisAgent:
 
     def _render_terminal(self, diagnosis: Dict[str, Any]) -> None:
         sev = diagnosis.get("severity", "LOW")
-        sev_colors = {"LOW": "green", "MEDIUM": "yellow", "HIGH": "orange3", "CRITICAL": "red"}
+        sev_colors = {"LOW": "green", "MEDIUM": "yellow", "HIGH": "red", "CRITICAL": "bold red"}
         color = sev_colors.get(sev, "white")
 
         t = Text()
+        t.append("Incident Status: ", style="bold")
+        t.append(f"{diagnosis.get('incident_status', 'RESOLVED')}\n", style="bold " + ("green" if diagnosis.get('incident_status') == "RESOLVED" else "red"))
         t.append("Severity: ", style="bold")
         t.append(f"{sev}\n", style=f"bold {color}")
-        t.append("Summary: ", style="bold")
-        t.append(f"{diagnosis.get('incident_summary','')}\n")
-        t.append("Root cause: ", style="bold")
-        t.append(f"{diagnosis.get('root_cause','')}\n")
-        t.append("Confidence: ", style="bold")
+        t.append("Root Cause: ", style="bold")
+        t.append(f"{diagnosis.get('root_cause','')}\n\n")
+        
+        t.append("Evidence:\n", style="bold")
+        for ev in diagnosis.get('evidence', []):
+            if ev.startswith("Top Memory Processes:") or ev.startswith("Recent Event Logs:"):
+                t.append(f"{ev}\n", style="bold cyan")
+            elif " — " in ev or (len(ev) > 0 and ev[0].isdigit() and ". " in ev[:4]):
+                t.append(f"  {ev}\n", style="dim")
+            elif ev:
+                t.append(f"• {ev}\n")
+            else:
+                 t.append("\n")
+                 
+        t.append("\nConfidence: ", style="bold")
         t.append(f"{float(diagnosis.get('confidence',0.0)):.2f}", style="green" if float(diagnosis.get("confidence", 0.0)) >= 0.7 else "yellow" if float(diagnosis.get("confidence", 0.0)) >= 0.6 else "red")
-        t.append("  ")
-        t.append("needs_more_data=", style="bold")
-        t.append(str(bool(diagnosis.get("needs_more_data", False))) + "\n")
-        t.append("Action: ", style="bold")
-        t.append(f"{diagnosis.get('recommended_action','')}\n")
+        
+        triggers = diagnosis.get('detection_trigger', [])
+        if triggers:
+            t.append("\nDetection Trigger:\n", style="bold")
+            for trig in triggers:
+                t.append(f"• {trig}\n", style="yellow")
 
         rt = diagnosis.get("reasoning_trace") or []
         if rt:
