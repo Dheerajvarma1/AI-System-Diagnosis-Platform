@@ -122,34 +122,45 @@ class SystemDiagnosisApp:
 """
                         if metrics:
                             latest = metrics[-1]
-                            
-                            # Calculate simple health score for the left panel fallback, 
-                            # though we will use the agent's diagnosis health if available.
                             mem = latest.get('memory_percent', 0)
                             cpu = latest.get('cpu_percent', 0)
                             disk = latest.get('disk_usage_percent', 0)
-                            health = 100
-                            if mem > 85: health -= 10
-                            if cpu > 70: health -= 10
-                            if disk > 80: health -= 10
+                            
+                            # Better Health breakdown logic
+                            cpu_h = 100 - (10 if cpu > 70 else 0) - (15 if cpu > 90 else 0)
+                            mem_h = 100 - (10 if mem > 85 else 0) - (15 if mem > 95 else 0)
+                            disk_h = 100 - (10 if disk > 80 else 0) - (15 if disk > 95 else 0)
+                            health = int((cpu_h + mem_h + disk_h) / 3)
                             
                             status_text += f"""
-• Health Score: {health} / 100
+[bold]Health Score: {health} / 100[/bold]
+
+[dim]Breakdown[/dim]
+• CPU Health: {cpu_h}
+• Memory Health: {mem_h}
+• Disk Health: {disk_h}
+
+[bold]Current Usage[/bold]
 • CPU: {cpu:.1f}%
 • Memory: {mem:.1f}%
 • Disk: {disk:.1f}%
 • Active Processes: {latest.get('active_processes', 0)}
 """
-                            # ASCII Graph for memory trend
-                            # last 10 readings spaced out
+                            # ASCII Graph for CPU and Memory trend
                             if len(metrics) > 0:
-                                status_text += "\n[bold cyan]Memory (last 60s)[/bold cyan]\n"
-                                # get up to last 12 readings (60 seconds)
                                 pts = metrics[-12:]
+                                
+                                status_text += "\n[bold cyan]CPU (last 60s)[/bold cyan]\n"
+                                for m in pts:
+                                    val = m.get('cpu_percent', 0)
+                                    bar = "█" * int(val / 5)
+                                    status_text += f" {val:4.0f}% ┤ {bar}\n"
+
+                                status_text += "\n[bold cyan]Memory (last 60s)[/bold cyan]\n"
                                 for m in pts:
                                     val = m.get('memory_percent', 0)
                                     bar = "█" * int(val / 5) # 1 block per 5%
-                                    status_text += f"{val:4.0f}% ┤ {bar}\n"
+                                    status_text += f" {val:4.0f}% ┤ {bar}\n"
                                     
                         console.print(Panel(status_text.strip(), title="⚙️ System Metrics"))
                     
@@ -172,10 +183,13 @@ class SystemDiagnosisApp:
                         severity_color = severity_colors.get(sev, "white")
                         
                         inc_status = diagnosis.get("incident_status", "RESOLVED")
-                        inc_color = "green" if inc_status == "RESOLVED" else "red"
+                        if inc_status == "RESOLVED": inc_color = "green"
+                        elif inc_status == "MITIGATED": inc_color = "cyan"
+                        elif inc_status == "DETECTED": inc_color = "yellow"
+                        else: inc_color = "red"
                         
                         t = Text()
-                        t.append("Incident Status: ", style="bold")
+                        t.append("Incident Lifecycle: ", style="bold")
                         t.append(f"{inc_status}\n", style=f"bold {inc_color}")
                         
                         severity_icon = "🔴" if sev in ("HIGH", "CRITICAL") else ("🟡" if sev == "MEDIUM" else "🟢")

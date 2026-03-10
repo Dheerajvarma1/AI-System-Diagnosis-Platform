@@ -165,17 +165,20 @@ class DiagnosisAgent:
         top = latest.get("top_processes") or []
         active = latest.get("active_processes", 0)
 
-        # Health Score Calculation
-        score = 100
-        if mem > 85: score -= 10
-        if cpu > 70: score -= 10
-        if disk > 80: score -= 10
+        # Health Score Breakdown
+        cpu_h = 100 - (10 if cpu > 70 else 0) - (15 if cpu > 90 else 0)
+        mem_h = 100 - (10 if mem > 85 else 0) - (15 if mem > 95 else 0)
+        disk_h = 100 - (10 if disk > 80 else 0) - (15 if disk > 95 else 0)
+        
+        score = int((cpu_h + mem_h + disk_h) / 3)
         out["health_score"] = score
-        out["health_status"] = "Stable" if score >= 90 else "Warning" if score >= 80 else "Critical"
+        out["health_score_breakdown"] = {"cpu": cpu_h, "memory": mem_h, "disk": disk_h}
+        out["health_status"] = "Stable" if score >= 90 else "Warning" if score >= 75 else "Critical"
 
         # Detailed Evidence Section
-        out["evidence"].append(f"Memory Usage: {mem:.1f}%")
-        out["evidence"].append(f"CPU Spike: {cpu:.1f}%")
+        out["evidence"].append(f"Memory: {mem:.1f}%")
+        out["evidence"].append(f"CPU: {cpu:.1f}%")
+        out["evidence"].append(f"Disk: {disk:.1f}%")
         out["evidence"].append(f"Active Processes: {active}")
         out["evidence"].append(f"Time Window: 60s")
 
@@ -196,22 +199,34 @@ class DiagnosisAgent:
                 if float(pts[-1].get('memory_percent') or 0) - float(pts[0].get('memory_percent') or 0) > 2.0:
                     out["detection_trigger"].append("Memory steadily increasing over last 20s → possible memory leak.")
 
-        # Severity floors from metrics
-        if mem >= 95 or disk >= 97:
-            out["severity_floor"] = "CRITICAL"
-        elif mem >= 90 or cpu >= 95 or disk >= 92:
+        # Multi-Signal Severity Floors & Detection Triggers
+        if mem > 92 or cpu > 95 or disk > 90:
             out["severity_floor"] = "HIGH"
-        elif mem >= 85 or cpu >= 85 or disk >= 90:
+        elif mem > 85 or cpu > 80:
             out["severity_floor"] = "MEDIUM"
 
-        if mem >= 85:
+        # Multi-Signal Correlation & Summaries
+        if mem > 90 and cpu > 70:
+            out["correlated_summary"] = "High system resource usage detected"
+            out["correlated_cause"] = "System resource exhaustion (Memory + CPU pressure)"
+        elif cpu > 90:
+            out["correlated_summary"] = "CPU overload detected"
+            out["correlated_cause"] = "Multiple processes consuming high CPU"
+        elif mem > 85:
+            out["correlated_summary"] = "System memory pressure detected"
+            out["correlated_cause"] = f"{top[0].get('name', 'Unknown')} process consuming excessive RAM" if top else "High memory usage"
+        elif disk > 90:
+            out["correlated_summary"] = "Disk utilization critically high"
+            out["correlated_cause"] = "Disk saturation / Low available storage"
+
+        if mem > 85:
             out["detection_trigger"].append(f"Memory exceeded {mem:.0f}% threshold")
-        if cpu >= 85:
+        if cpu > 80:
             out["detection_trigger"].append(f"CPU exceeded {cpu:.0f}% threshold")
-        if disk >= 90:
+        if disk > 90:
             out["detection_trigger"].append(f"Disk exceeded {disk:.0f}% threshold")
             
-        if top and mem >= 80:
+        if top and mem >= 85:
              out["detection_trigger"].append(f"{top[0].get('name','?')} process using {float(top[0].get('rss_mb') or 0.0):.0f}MB RAM")
 
         return out
@@ -342,7 +357,17 @@ class DiagnosisAgent:
         
         # Determine incident lifecycle
         is_active = bool(incident) or heur.get("severity_floor", "LOW") != "LOW"
-        self.incident_status = "ACTIVE" if is_active else "RESOLVED"
+        
+        if is_active:
+            if self.incident_status in ["RESOLVED", "MITIGATED"]:
+                self.incident_status = "DETECTED"
+            else:
+                self.incident_status = "ACTIVE"
+        else:
+            if self.incident_status == "DETECTED" or self.incident_status == "ACTIVE":
+                self.incident_status = "MITIGATED"
+            else:
+                self.incident_status = "RESOLVED"
         
         diagnosis["incident_status"] = self.incident_status
         diagnosis["health_score"] = heur.get("health_score", 100)
@@ -351,6 +376,10 @@ class DiagnosisAgent:
         
         # Override evidence entirely with our detailed metrics + top 5
         diagnosis["evidence"] = heur.get("evidence", [])
+        
+        # Keep breakdown for terminal display
+        if "health_score_breakdown" in heur:
+            diagnosis["health_score_breakdown"] = heur["health_score_breakdown"]
 
         # If nothing interesting, keep low-noise output
         if not incident and not events and not metrics:
@@ -379,11 +408,16 @@ class DiagnosisAgent:
             # Fallback: derive a basic diagnosis from heuristics + incident content
             sev = str(heur.get("severity_floor", "LOW"))
             diagnosis["severity"] = sev
-            if sev in {"HIGH", "CRITICAL"}:
-                diagnosis["incident_summary"] = "Resource pressure detected (metrics)"
-                diagnosis["root_cause"] = "System resource pressure (see evidence)"
+            if sev in {"MEDIUM", "HIGH", "CRITICAL"}:
+                diagnosis["incident_summary"] = heur.get("correlated_summary", "Resource pressure detected (metrics)")
+                diagnosis["root_cause"] = heur.get("correlated_cause", "System resource pressure (see evidence)")
                 diagnosis["recommended_action"] = "Inspect top processes, reduce load, and capture a dump if persistent"
                 diagnosis["confidence"] = 0.65
+                diagnosis["causal_chain"] = [
+                    f"Metrics triggered {sev} severity",
+                    heur.get("correlated_cause", "System resource exhaustion"),
+                    "Heuristics activated (LLM unreachable)"
+                ]
             else:
                 diagnosis["incident_summary"] = "No clear incident; minor signals only"
                 diagnosis["root_cause"] = "Insufficient corroborating logs/metrics in this window"
@@ -475,9 +509,15 @@ class DiagnosisAgent:
         sev_colors = {"LOW": "green", "MEDIUM": "yellow", "HIGH": "red", "CRITICAL": "bold red"}
         color = sev_colors.get(sev, "white")
 
+        inc_status = diagnosis.get('incident_status', 'RESOLVED')
+        if inc_status == "RESOLVED": inc_color = "green"
+        elif inc_status == "MITIGATED": inc_color = "cyan"
+        elif inc_status == "DETECTED": inc_color = "yellow"
+        else: inc_color = "red"
+
         t = Text()
-        t.append("Incident Status: ", style="bold")
-        t.append(f"{diagnosis.get('incident_status', 'RESOLVED')}\n", style="bold " + ("green" if diagnosis.get('incident_status') == "RESOLVED" else "red"))
+        t.append("Incident Lifecycle: ", style="bold")
+        t.append(f"{inc_status}\n", style=f"bold {inc_color}")
         t.append("Severity: ", style="bold")
         t.append(f"{sev}\n", style=f"bold {color}")
         t.append("Root Cause: ", style="bold")
