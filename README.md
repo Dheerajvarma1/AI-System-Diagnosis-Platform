@@ -1,13 +1,13 @@
-# Visual Acuity Stimulus Engine
-### Landolt C Optotype Renderer for Near-Eye Micro-Displays
+# AI System Diagnosis Platform
+### Autonomous Live Windows System Monitoring & Diagnosis
 
 ---
 
 ## Overview
 
-The **Visual Acuity Stimulus Engine (VASE)** is a Python-based clinical stimulus rendering system designed for head-mounted visual testing hardware. It generates **Landolt C optotypes** at precise, physics-correct sizes using visual-angle geometry with no hardcoded pixel values.
+The **AI System Diagnosis Platform (Option A)** is a Python-based autonomous system monitoring and diagnostic tool. It integrates directly with **Windows Event Logs** and real-time hardware metrics to provide live health analysis of the operating system.
 
-The system is purpose-built for a near-eye micro-display at an optical distance of **100 mm**, simulating the environment of a wearable vision testing device.
+The system is purpose-built to observe live anomalies, applying heuristic severity checks and leveraging an external **LLM-based Agent** for deep causal reasoning, root cause analysis, and actionable mitigation strategies.
 
 ---
 
@@ -15,52 +15,56 @@ The system is purpose-built for a near-eye micro-display at an optical distance 
 
 | Parameter | Value |
 |:---|:---|
-| Optical viewing distance | 100 mm |
-| Display PPI | 300 |
-| Output resolution | 800 × 600 px |
-| Rendering library | OpenCV (cv2) |
+| Primary OS Target | Windows 10/11 |
+| Monitoring Frequency | Metrics: 5s / Events: 2s |
+| Agent Analysis Window | 60 seconds (lookback) |
+| API Framework | FastAPI (uvicorn) |
 | Language | Python 3.8+ |
+| Backend Storage | SQLite (WAL mode) |
 
 ---
 
-## Visual Angle Calculation Pipeline
+## Diagnosis Calculation Pipeline
 
 > [!IMPORTANT]
-> All stimulus sizes are derived mathematically, No pixel values are hardcoded.
+> Diagnostics are calculated iteratively, combining hard-coded metrics thresholds with dynamically generated LLM summaries. 
 
-**Step 1: Arc minutes to Radians**
+**Step 1: Metrics & Logs Ingestion**
 ```
-θ (rad) = arcmin × π / (180 × 60)
-```
-
-**Step 2: Visual angle to Physical size (mm)**
-```
-gap (mm) = d × tan(θ)          [d = 100 mm]
-```
-> Full `tan(θ)` is used rather than the small-angle approximation for maximum accuracy.
-
-**Step 3: Physical size to Pixels**
-```
-pixels = mm × (PPI / 25.4)     [PPI = 300]
+Metrics = psutil (CPU %, Memory %, Disk %, Active PIDs)
+Events = win32evtlog (System & Application logs)
 ```
 
-**Step 4: Optotype proportions (1:5 standard)**
+**Step 2: Heuristic Pre-Filtering**
 ```
-Total height = 5 × gap
-Stroke width = 1 × gap
+if CPU > 85% -> Trigger WARNING event
+if System Event Severity == ERROR -> Trigger HIGH severity floor
+```
+> The diagnostic agent evaluates system stress based on predefined severity floors before spending API tokens for deep reasoning.
+
+**Step 3: Temporal Windowing (Agent Context)**
+```
+lookback_s = 60
+context = fetch_data(now - lookback_s, now)
 ```
 
-### Calculated Sizes at 100 mm / 300 PPI
+**Step 4: LLM Root Cause Diagnosis (OpenRouter)**
+```
+System State -> LLM System Prompt -> JSON Structured Output
+Includes: Causal Chain, Severity, Confidence, Recommended Action
+```
 
-| Acuity | Gap Angle | Gap (mm) | Gap (px) | Height (px) | Rendered |
-|:-------|:----------|:---------|:---------|:------------|:---------|
-| 6/6    | 1 arcmin  | 0.0291   | 0.34     | 1.72        | ⚠ Clamped |
-| 6/12   | 2 arcmin  | 0.0582   | 0.69     | 3.44        | ⚠ Clamped |
-| 6/18   | 3 arcmin  | 0.0873   | 1.03     | 5.15        | Natural |
-| 6/60   | 10 arcmin | 0.2909   | 3.44     | 17.18       | Natural |
+### Supported Severity Levels
+
+| State | Condition | Priority | Action |
+|:-------|:----------|:---------|:------------|
+| LOW    | No anomalies  | Minor | Continue monitoring |
+| MEDIUM | Memory spikes/Warnings | Moderate | Check background services |
+| HIGH   | High CPU/Disk full | Urgent | Review LLM recommendation |
+| CRITICAL | System crash/Severe Error | Immediate | Execute mitigation strategy |
 
 > [!WARNING]
-> **Clamped levels** (6/6 and 6/12) fall below the 2 px hardware floor at this display/distance combination. They are rendered at minimum visible size and a console warning is printed. This is physically correct behaviour, not a bug.
+> **Heuristic-only Mode**: If the `OPENROUTER_API_KEY` is not provided in the environment variables, the system will fall back to heuristic-only mode. It will log the severity but will not generate intelligent reasoning or causal chains.
 
 ---
 
@@ -70,57 +74,36 @@ Stroke width = 1 × gap
 
 ```mermaid
 graph TB
-    subgraph INPUT["Input Layer (main.py)"]
-        KB["Keyboard — cv2.waitKeyEx()"]
-        KB -->|"1-4"| ACU["Acuity Selector"]
-        KB -->|"W/A/S/D / Arrows"| RESP["Response Handler"]
-        KB -->|"M / T / F / H"| TOGGLE["Mode Toggles\n(Adaptive · Theme · Fullscreen · HUD)"]
+    subgraph INPUT["Input Layer (Observer.py)"]
+        METRICS["psutil — CPU/Mem/Disk"]
+        WINLOGS["win32evtlog — System/App Events"]
+        METRICS -->|5s Interval| DB
+        WINLOGS -->|2s Interval| DB
     end
 
-    subgraph STATE["State Manager (main.py)"]
-        ACU --> SM["current_acuity_key\ncurrent_orientation\nadaptive_mode\ndark_mode\nfullscreen\nhide_hud"]
-        TOGGLE --> SM
+    subgraph STORAGE["State Manager (db.py)"]
+        DB["SQLite Storage\n(WAL Enabled)"]
+        DB --> TABLE1["system_metrics"]
+        DB --> TABLE2["events"]
+        DB --> TABLE3["diagnoses"]
+        DB --> TABLE4["kv_state"]
     end
 
-    subgraph ADAPTIVE["Adaptive Protocol (main.py)"]
-        RESP -->|"submit direction"| EVAL["Evaluate Response\n(Correct / Incorrect)"]
-        EVAL -->|"Correct → step harder"| STEP["step_acuity()"]
-        EVAL -->|"Incorrect → step easier"| STEP
-        STEP --> SM
+    subgraph ADAPTIVE["Agentic Diagnosis (Agent.py)"]
+        POLL["10s Diagnosis Loop"] --> DB
+        DB --> CONTEXT["Temporal Context Window (60s)"]
+        CONTEXT -->|Evaluate Severity Floor| EVAL{"Incident Detected?"}
+        
+        EVAL -->|"Yes (Severity >= MEDIUM)"| LLM["OpenRouter LLM Request\n(Structured JSON)"]
+        EVAL -->|"No"| NO_ACTION["Log LOW Severity\n(No API Call)"]
+        
+        LLM -->|"Insert Diagnosis"| DB
+        NO_ACTION --> DB
     end
 
-    subgraph ENGINE["VisualAcuityEngine (visual_acuity_engine.py)"]
-        SM -->|"acuity_key + orientation + modes"| MATH
-
-        subgraph MATH["Math Pipeline"]
-            A1["arcmin_to_rad()\nθ = arcmin × π / 10800"]
-            A2["visual_angle_to_mm()\ngap = d × tan(θ)"]
-            A3["mm_to_pixels()\npx = mm × PPI / 25.4"]
-            A4["calculate_sizes_px()\nheight = 5 × gap"]
-            A1 --> A2 --> A3 --> A4
-        end
-
-        subgraph CONSTRAINTS["Constraint Handling"]
-            C1{"height > screen?"}
-            C2{"height < 2px?"}
-            C1 -->|"Yes → scale down"| WARN1["⚠ Console Warning"]
-            C2 -->|"Yes → clamp to min"| WARN2["⚠ Console Warning"]
-        end
-
-        subgraph RENDER["OpenCV Renderer"]
-            R1["np.zeros / np.full\n(black or white canvas)"]
-            R2["cv2.circle × 2\n(outer ring + inner hole)"]
-            R3["cv2.fillPoly\n(gap rectangle, rotated)"]
-            R4["cv2.putText\n(HUD labels)"]
-            R1 --> R2 --> R3 --> R4
-        end
-
-        MATH --> CONSTRAINTS --> RENDER
-    end
-
-    subgraph OUTPUT["Output Layer"]
-        RENDER -->|"canvas (numpy array)"| DISP["cv2.imshow()\n800×600 window"]
-        EVAL -->|"per trial"| CSV["acuity_logs.csv\nTimestamp · Acuity · Orientation\nResponse · Result · Mode"]
+    subgraph OUTPUT["Output Layer (Api.py & main.py)"]
+        DB --> API["FastAPI Server\n(http://127.0.0.1:8000)"]
+        DB --> CLI["Live Rich CLI Dashboard\n(Updates every 5s)"]
     end
 ```
 
@@ -128,42 +111,36 @@ graph TB
 
 ```mermaid
 flowchart TD
-    KB(["⌨ Keyboard Input"])
+    START(["🚀 Start platform (main.py)"])
+    
+    START --> OBS["LogObserver"]
+    START --> AGENT["DiagnosisAgent"]
+    START --> SERVER["FastAPI Server"]
 
-    KB -->|"1 / 2 / 3 / 4"| ACU["Acuity Level Switch"]
-    KB -->|"M / T / F / H"| MOD["Mode Toggles"]
-    KB -->|"W A S D / Arrow Keys"| RESP["Submit Response"]
+    OBS -->|"Poll psutil & EventLogs"| WRITE{"Save to DB"}
+    WRITE -->|"Insert"| DB[(logs.db)]
 
-    RESP --> EVAL{"Correct?"}
-    EVAL -->|"Yes"| HARDER["Step Harder"]
-    EVAL -->|"No"| EASIER["Step Easier"]
-    HARDER --> ENGINE
-    EASIER --> ENGINE
-    ACU --> ENGINE
-    MOD --> ENGINE
+    AGENT -->|"Fetch last 60s"| DB
+    AGENT --> LOGIC{"Is incident active?"}
+    
+    LOGIC -->|"Yes"| LLM["Query LLM API"]
+    LOGIC -->|"No"| SLEEP["Sleep 10s"]
+    
+    LLM -->|"Extract Context"| DB_INSERT["Save Diagnosis to DB"]
+    DB_INSERT --> DB
+    SLEEP --> AGENT
 
-    ENGINE["VisualAcuityEngine"]
-    ENGINE --> MATH["Math Pipeline\narcmin → rad → mm → px"]
-    MATH --> CHK{"Size OK?"}
-    CHK -->|"Too large"| SCALE["Scale down proportionally"]
-    CHK -->|"Too small (< 2px)"| CLAMP["Clamp to minimum"]
-    CHK -->|"OK"| DRAW
-    SCALE --> DRAW
-    CLAMP --> DRAW
-
-    DRAW["OpenCV Render\nLandolt C + HUD"]
-    DRAW --> WIN(["🖥 cv2.imshow()"])
-    EVAL -->|"Log trial"| LOG(["📄 acuity_logs.csv"])
+    SERVER -->|"GET /api/diagnosis/latest"| DB
+    SERVER --> CLI(["🖥 Console Dashboard Output"])
 ```
 
 ### Design Principles
 
 > [!TIP]
 > **Design Philosophy**
-> 1. **Physical accuracy**: no hardcoded pixel values; all dimensions flow from `PPI` and `viewing_distance_mm`
-> 2. **Separation of concerns**: `VisualAcuityEngine` owns math and rendering; `main.py` owns interaction and I/O
-> 3. **Safety-first**: display constraint violations emit console warnings and clamp gracefully
-> 4. **Extensibility**: engine accepts any PPI/distance at construction; supports multiple display profiles
+> 1. **Robust Concurrency**: All components (Observer, Agent, API) read/write concurrently to `logs.db` utilizing SQLite `WAL` mode.
+> 2. **Separation of concerns**: `Observer.py` handles parsing logic; `Agent.py` handles AI analysis.
+> 3. **Non-blocking UX**: The Live CLI dashboard refreshes asynchronously from the heavy LLM API loops.
 
 ---
 
@@ -171,18 +148,28 @@ flowchart TD
 
 **1. Clone the repository**
 ```bash
-git clone https://github.com/Dheerajvarma1/Visual-Acuity-Engine.git
+# (Assuming internal repo access)
+git clone <repository_url>
 ```
 
 **2. Create and activate environment**
 ```bash
+conda create -n diagnosis_env python=3.10
+conda activate diagnosis_env
 pip install -r requirements.txt
 ```
 
 > [!NOTE]
 > Ensure you have Python 3.8+ installed before proceeding.
 
-**3. Run**
+**3. Configure Environment Variables**
+Copy the `.env.example` file to `.env`:
+```bash
+cp .env.example .env
+```
+Fill in your `OPENROUTER_API_KEY` or OpenAI-compatible endpoint.
+
+**4. Run**
 ```bash
 python main.py
 ```
@@ -191,129 +178,79 @@ python main.py
 
 ## Controls
 
-### Acuity Level Selection
-| Key | Acuity | Gap Angle |
-|:----|:-------|:----------|
-| `1` | 6/6    | 1 arcmin  |
-| `2` | 6/12   | 2 arcmin  |
-| `3` | 6/18   | 3 arcmin  |
-| `4` | 6/60   | 10 arcmin |
-
-### Response Input
-| Key | Direction |
-|:----|:----------|
-| `W` or `↑` | Up    |
-| `S` or `↓` | Down  |
-| `A` or `←` | Left  |
-| `D` or `→` | Right |
-
-### System Controls
-| Key | Action |
+### Application Flags
+| Flag/Key | Action |
 |:----|:-------|
-| `M` | Toggle Adaptive Mode ON / OFF |
-| `T` | Toggle Dark / Light theme |
-| `F` | Toggle Fullscreen / Windowed |
-| `C` | Toggle Chart Mode (Multiple optotypes) |
-| `H` | Hide / Show HUD labels |
-| `ESC` | Exit |
+| `--stress-test`    | Run a simulated 30s comprehensive stress test at startup |
+| `Ctrl+C` | Gracefully shut down the Observer, Agent, API, and CLI |
 
 ---
 
 ## Features
 
 ### Core
-- **Physics-correct rendering**: all sizes derived from PPI, viewing distance, and visual angle
-- **Anti-aliased Landolt C**: smooth stimulus at all sizes using `cv2.LINE_AA`
-- **4 acuity levels**: 6/6 through 6/60 (1–10 arcmin gap)
-- **4 gap orientations**: Up, Down, Left, Right (randomised per trial)
-- **Display constraint handling**: scale-down if stimulus exceeds screen; 2 px floor with console warning if too small
+- **Native Event Integration**: Directly ingests raw Windows System & Application event logs forward sequentially.
+- **Continuous Metrics**: Real time sampling of active process counts, top memory/cpu culprits, and system totals.
+- **REST JSON API**: Out-of-the-box endpoints for downstream monitoring visualization (`http://127.0.0.1:8000/api/metrics/latest`).
 
 ### Bonus Features
-- **Adaptive acuity**: correct response steps to a harder level; incorrect steps easier, converging toward the user's acuity threshold
-- **Randomised presentation**: orientation randomised on every trial and acuity switch
-- **Dark / Light theme**: switchable on-the-fly with `T`
-- **Fullscreen mode**: toggle with `F`
-- **Chart Mode**: press `C` to view a multi-optotype acuity chart (rows of random orientations)
-- **HUD hide**: press `H` for a clean stimulus-only view (useful for recording)
+- **Reflection-Based Agent**: The LLM output forces JSON tracing parameters (`causal_chain`, `confidence`, `needs_more_data`) to prevent AI hallucinations.
+- **Rich Dashboard UI**: A terminal-based dynamic UI using the Python `rich` library to prevent repetitive console spam.
+- **Pre-configured Stress Testing**: Built-in script simulating a severe CPU and memory anomaly to showcase the AI diagnosis capability.
 
 ---
 
 ## Response Logging
 
-All responses are automatically appended to `acuity_logs.csv`:
+All actions are persistently tracked directly within the `logs.db` SQLite file. 
 
-| Column | Description |
+| Table | Description |
 |:-------|:------------|
-| `Timestamp` | ISO datetime of the trial |
-| `Acuity Level` | e.g. `6/6` |
-| `True Orientation` | Ground-truth gap direction |
-| `User Response` | Submitted direction |
-| `Result` | `Correct` / `Incorrect` |
-| `Mode` | `Adaptive` / `Manual` |
-
-### Sample Output
-
-| Timestamp | Acuity Level | True Orientation | User Response | Result | Mode |
-|:---|:---|:---|:---|:---|:---|
-| 2026-02-20 03:17:16 | 6/6 | Left | Left | Correct | Adaptive |
-| 2026-02-20 03:17:16 | 6/6 | Up | Up | Correct | Adaptive |
-| 2026-02-20 03:17:17 | 6/6 | Up | Up | Correct | Adaptive |
-| 2026-02-20 03:17:17 | 6/6 | Left | Left | Correct | Adaptive |
-| 2026-02-20 03:17:18 | 6/6 | Right | Right | Correct | Adaptive |
+| `system_metrics` | Raw time-series performance data at 5s intervals |
+| `events` | Deduped Windows OS anomalies |
+| `diagnoses` | The Agent's LLM reasoning, including root-cause extraction |
+| `kv_state` | Pointer state keeping track of the last read Windows EventLog index |
 
 ---
 
 ## Project Structure
 
 > [!CAUTION]
-> **Web Scraping / Automation**: This engine is designed for human interaction. Automated testing scripts should respect the 2px minimum visibility constraint to avoid false negatives.
+> **Windows Dependency**: This engine is designed to run specifically on a Windows Host. Attempting to initialize the `win32evtlog` module on a Unix-based system will fail.
 
 ```
-Visual-Acuity-Engine/
-├── visual_acuity_engine.py   # Core engine: math, rendering, constraint handling
-├── main.py                   # Application loop, input handling, CSV logging
-├── explanation.md            # Technical write-up: math, assumptions, pixel table
-├── acuity_logs.csv           # Auto-generated trial log
+Option A/
+├── main.py                   # Application loop, Dashboard UI initialization
+├── Observer.py               # Windows EventLog and psutil metrics ingestion polling
+├── Agent.py                  # AI heuristic parsing and LLM API reasoning loop
+├── Api.py                    # FastAPI server for external interrogation
+├── db.py                     # Wrapper for SQLite initialization and concurrency
+├── StressTest.py             # Synthetic simulation script for bug generation
 ├── requirements.txt          # Python dependencies
 └── README.md                 # This file
 ```
 
 ---
 
-## Design Decisions
-
-| Decision | Rationale |
-|:---------|:----------|
-| `tan(θ)` over small-angle approximation | More accurate; negligible performance cost |
-| 2 px minimum height floor | Spec requirement; anything smaller is a single aliased pixel |
-| Stroke = gap width | Standard clinical Landolt C proportions (1:5 ratio) |
-| `cv2.waitKeyEx()` | Required for reliable extended key (arrow) detection on Windows |
-| Modular engine class | Decouples rendering maths from application logic for reusability |
-| **Central Rendering** | Stimulus is rendered at `(width/2, height/2)`, satisfying the "central region only" requirement for near-eye displays |
-
----
-
 ## Potential System Questions
 
-**What happens if viewing distance changes?**
-Pass a new `viewing_distance_mm` to `VisualAcuityEngine`. All sizes recalculate automatically; no other changes needed.
+**What happens if the LLM provider experiences downtime?**
+The `DiagnosisAgent` will gracefully downgrade its response to an empty heuristic trace and output the base severity level, continuously retrying on the next loop.
 
-**How would you calibrate for a real device?**
-Measure the physical display PPI with a test pattern, verify the optical path length, and update those two constructor parameters. The rest of the pipeline is invariant.
-
-**How would you support different displays?**
-`VisualAcuityEngine` accepts `display_ppi` and `resolution` as constructor arguments. Each display profile can be instantiated independently.
+**How would you calibrate for a different operating system?**
+Replace the usage of `win32evtlog` in `Observer.py` with the appropriate system equivalent (e.g. reading `/var/log/syslog` on Linux) and maintain the current SQLite data ingestion schema. The AI logic in `Agent.py` requires no alterations.
 
 ---
 
 ## Dependencies
 
 ```
-opencv-python
-numpy
-```
-
-Install via:
-```bash
-pip install -r requirements.txt
+fastapi
+uvicorn
+psutil
+pydantic
+openai
+python-dotenv
+rich
+pywin32 
 ```
